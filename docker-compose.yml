@@ -1,0 +1,21 @@
+services:
+  dremio:
+    image: dremio/dremio-oss:latest
+    container_name: dremio-sod
+    user: "0:0"  # Run as root to avoid permission issues
+    ports:
+      - "9047:9047"   # Dremio Web UI
+      - "31010:31010" # ODBC/JDBC
+      - "45678:45678" # Arrow Flight
+    volumes:
+      # Mount data directory (read-only for Dremio to access Parquet files)
+      - ./data:/data:ro
+      # Dremio metadata (persists between restarts)
+      - dremio-data:/opt/dremio/data
+    environment:
+      - DREMIO_JAVA_SERVER_EXTRA_OPTS=-Xmx2g -Xms512m
+    restart: unless-stopped
+
+volumes:
+  dremio-data:
+    driver: local

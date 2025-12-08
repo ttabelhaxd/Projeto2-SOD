@@ -1,7 +1,35 @@
 [project]
 name = "projeto2-sod"
 version = "0.1.0"
-description = "Add your description here"
+description = "E-Procurement Data Pipeline - Medallion Architecture for Public Tender Aggregation"
 readme = "README.md"
 requires-python = ">=3.13"
-dependencies = []
+dependencies = [
+    "requests>=2.32.0",
+    "beautifulsoup4>=4.12.0",
+    "lxml>=5.0.0",
+    "pandas>=2.2.0",
+    "pyarrow>=18.0.0",
+    "pydantic>=2.10.0",
+    "streamlit>=1.52.1",
+    "plotly>=6.5.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "black>=24.0.0",
+    "ruff>=0.8.0",
+    "mypy>=1.13.0",
+]
+scraping = [
+    "scrapy>=2.12.0",
+    "selenium>=4.27.0",
+]
+pdf = [
+    "pypdf>=5.1.0",
+    "pdfplumber>=0.11.0",
+]
+nlp = [
+    "spacy>=3.8.0",
+]
