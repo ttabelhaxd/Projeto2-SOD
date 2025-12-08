@@ -182,10 +182,13 @@ def _parse_js_tender_item(item: Dict[str, Any], filename: str) -> Optional[Tende
                 
                 contract_price = Decimal(clean_price)
                 
-                # Validate it's a reasonable price (not "2" or other small numbers)
-                if contract_price < 1000:  # Minimum €1,000 for tenders
-                    print(f"[Price Validation] Price too small: {contract_price}, setting to None")
+                # FIXED: Only reject negative or zero prices
+                if contract_price <= 0:
+                    print(f"[Price Validation] Invalid price: {contract_price}, setting to None")
                     contract_price = None
+                elif contract_price < 10:  # Very low threshold for suspicious prices
+                    print(f"[Price Validation] Very low price: {contract_price}, keeping it")
+                    # Keep it but log it - many legitimate small contracts exist
                     
             except Exception as e:
                 print(f"[Price Parse] Error parsing price '{price_str}': {e}")
@@ -334,7 +337,8 @@ def _parse_table_row(cells: List[str], headers: List[str], row_id: str) -> Optio
                     clean_price = clean_price.replace(',', '.')
                 
                 price_val = Decimal(clean_price)
-                if price_val >= 1000:  # Validate reasonable price
+                # FIXED: Only reject negative prices
+                if price_val > 0:
                     contract_price = price_val
             except:
                 contract_price = None
@@ -477,7 +481,7 @@ def _map_procedure_type(source_value: str) -> ProcedureType:
         return ProcedureType.CONCURSO_LIMITADO_POR_PREVIO
     elif 'ajuste direto' in source_lower:
         return ProcedureType.AJUSTE_DIRETO_REGIME_GERAL
-    elif 'acordo quadro' in source_lower:
+    elif 'acordo quadro' in source_lower or 'ao abrigo de acordo-quadro' in source_lower:
         return ProcedureType.ACORDO_QUADRO
     elif 'consulta prévia' in source_lower:
         return ProcedureType.CONSULTA_PREVIA
@@ -487,6 +491,8 @@ def _map_procedure_type(source_value: str) -> ProcedureType:
         return ProcedureType.PROCEDIMENTO_NEGOCIACAO
     elif 'parceria para a inovação' in source_lower:
         return ProcedureType.PARCERIA_INOVACAO
+    elif 'contratação excluída' in source_lower:
+        return ProcedureType.CONTRATACAO_EXCLUIDA_II
     
     # English mappings (for EU data)
     elif 'open procedure' in source_lower or 'open tender' in source_lower:
@@ -509,9 +515,9 @@ def _infer_contract_type(text: str) -> ContractType:
     """Infer contract type from text."""
     text_lower = text.lower()
     
-    if any(word in text_lower for word in ['serviço', 'service', 'consultoria', 'manutenção', 'formação']):
+    if any(word in text_lower for word in ['serviço', 'service', 'consultoria', 'manutenção', 'formação', 'consultas']):
         return ContractType.AQUISICAO_SERVICOS
-    elif any(word in text_lower for word in ['bem', 'equipamento', 'material', 'produto', 'computador', 'software']):
+    elif any(word in text_lower for word in ['bem', 'equipamento', 'material', 'produto', 'computador', 'software', 'lâmpada', 'armário', 'ecógrafo', 'eletrodoméstico']):
         return ContractType.AQUISICAO_BENS_MOVEIS
     elif any(word in text_lower for word in ['obra', 'construção', 'construcao', 'edificação', 'requalificação']):
         return ContractType.EMPREITADA_OBRAS_PUBLICAS
@@ -585,49 +591,74 @@ def _parse_csv_row(row: pd.Series, filename: str, row_idx: int) -> Optional[Tend
     if pd.isna(row_id) or not str(row_id).strip():
         row_id = f"CSV_{filename}_{row_idx}"
     
-    # Extract price
+    # Extract price - FIXED: handle Portuguese format properly
     contract_price = None
-    if 'estimated_price' in row and pd.notna(row['estimated_price']):
-        try:
-            price_str = str(row['estimated_price'])
-            if price_str.strip():
-                # Clean price
-                clean_price = price_str.replace('€', '').replace(' ', '').strip()
-                if ',' in clean_price and '.' in clean_price:
-                    clean_price = clean_price.replace('.', '').replace(',', '.')
-                elif ',' in clean_price:
-                    clean_price = clean_price.replace(',', '.')
-                
-                price_val = Decimal(clean_price)
-                if price_val >= 1000:
-                    contract_price = price_val
-        except:
-            contract_price = None
+    price_cols = ['price', 'estimated_price', 'initialContractualPrice']
+    
+    for price_col in price_cols:
+        if price_col in row and pd.notna(row[price_col]):
+            try:
+                price_str = str(row[price_col])
+                if price_str.strip():
+                    # Clean price (Portuguese format: €100.000,00)
+                    clean_price = price_str.replace('€', '').replace(' ', '').strip()
+                    
+                    if ',' in clean_price and '.' in clean_price:
+                        # Has both comma and dot: 1.500.000,00
+                        clean_price = clean_price.replace('.', '').replace(',', '.')
+                    elif ',' in clean_price:
+                        # Only comma: 150000,00
+                        clean_price = clean_price.replace(',', '.')
+                    
+                    price_val = Decimal(clean_price)
+                    # FIXED: Only reject negative prices
+                    if price_val > 0:
+                        contract_price = price_val
+                        break
+            except Exception as e:
+                print(f"[CSV Price Parse] Error parsing price '{row[price_col]}': {e}")
+                continue
     
     # Extract date
     publication_date = None
-    if 'publication_date' in row and pd.notna(row['publication_date']):
-        date_str = str(row['publication_date'])
-        publication_date = _parse_date(date_str)
+    date_cols = ['publication_date', 'publicationDate']
+    for date_col in date_cols:
+        if date_col in row and pd.notna(row[date_col]):
+            date_str = str(row[date_col])
+            publication_date = _parse_date(date_str)
+            if publication_date:
+                break
     
     # Extract authority
     authority = None
-    if 'authority' in row and pd.notna(row['authority']):
-        authority = str(row['authority']).strip()
+    auth_cols = ['authority', 'contracting', 'adjudicante']
+    for auth_col in auth_cols:
+        if auth_col in row and pd.notna(row[auth_col]):
+            authority = str(row[auth_col]).strip()
+            break
+    
+    # Extract procedure type
+    procedure_type = ProcedureType.UNKNOWN
+    proc_cols = ['procedure_type', 'contractingProcedureType', 'procedimento']
+    for proc_col in proc_cols:
+        if proc_col in row and pd.notna(row[proc_col]):
+            proc_str = str(row[proc_col])
+            procedure_type = _map_procedure_type(proc_str)
+            break
     
     # Build tender
     tender = Tender(
         source=TenderSource.BASE,
         source_id=str(row_id),
         contract_object=str(title)[:500],
-        procedure_type=ProcedureType.UNKNOWN,
+        procedure_type=procedure_type,
         contract_types=[_infer_contract_type(str(title))],
         cpv_codes=[],
         contracting_authorities=[Entity(name=authority)] if authority else [],
         contract_price=contract_price,
         publication_date=publication_date,
         state=ContractState.PUBLICADO,
-        source_url=row.get('link') if 'link' in row and pd.notna(row['link']) else None,
+        source_url=row.get('detail_url') or row.get('link') if 'detail_url' in row and pd.notna(row.get('detail_url')) else None,
         extracted_at=datetime.now(),
     )  # type: ignore
     
