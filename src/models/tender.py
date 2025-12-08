@@ -6,7 +6,7 @@ This module defines the Tender schema that unifies data from multiple sources
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Optional
+from typing import Optional, Dict, Any
 
 from pydantic import BaseModel, Field, field_validator, ConfigDict
 
@@ -207,6 +207,11 @@ class Tender(BaseModel):
     extracted_at: datetime = Field(
         default_factory=datetime.utcnow, description="When data was extracted from source"
     )
+    
+    # Extra metadata for source-specific data
+    extra_metadata: Optional[Dict[str, Any]] = Field(
+        default_factory=dict, description="Extra metadata for source-specific data"
+    )
 
     @field_validator("execution_deadline")
     @classmethod
@@ -228,35 +233,66 @@ class Tender(BaseModel):
         """Convert tender to dictionary with enum values as strings."""
         return self.model_dump(mode="json", exclude_none=True)
 
+    # In the Tender class, update the to_parquet_dict method:
     def to_parquet_dict(self) -> dict:
         """Convert to dictionary optimized for Parquet storage.
-
-        Converts enums to strings and handles nested structures.
+        
+        Returns:
+            Dictionary with all fields properly serialized for Parquet
         """
+        # Get the base dictionary with JSON serialization
         data = self.model_dump(mode="json", exclude_none=True)
-
-        # Flatten CPV codes for Parquet (array of structs)
-        if "cpv_codes" in data:
-            data["cpv_codes"] = [
-                {
-                    "code": cpv["code"],
-                    "description": cpv["description"],
-                    "type": cpv["cpv_type"],
-                    "value": float(cpv["value"]) if cpv.get("value") else None,
-                }
-                for cpv in data["cpv_codes"]
-            ]
-
-        # Flatten entities
-        for entity_field in ["contracting_authorities", "contractors", "supplier_list"]:
-            if entity_field in data:
-                data[entity_field] = [
-                    {
-                        "name": e["name"],
-                        "nipc": e.get("nipc"),
-                        "country": e.get("country"),
-                    }
-                    for e in data[entity_field]
-                ]
-
+        
+        # IMPORTANT: Convert Decimal to float for Parquet compatibility
+        # Parquet doesn't support Decimal type directly
+        decimal_fields = ["contract_price", "effective_total_price"]
+        for field in decimal_fields:
+            if field in data and data[field] is not None:
+                try:
+                    # Convert Decimal to float
+                    if isinstance(data[field], (int, float, Decimal)):
+                        data[field] = float(data[field])
+                    elif isinstance(data[field], str):
+                        # If it's a string, try to convert to float
+                        data[field] = float(data[field])
+                except (ValueError, TypeError) as e:
+                    print(f"Warning: Could not convert {field} to float: {data[field]}. Error: {e}")
+                    data[field] = None
+        
+        # Handle CPV codes - make sure they're in a Parquet-compatible format
+        if "cpv_codes" in data and data["cpv_codes"]:
+            # CPV codes are already serialized to dicts by model_dump(mode="json")
+            # Just ensure any Decimal values in cpv_codes are converted to float
+            for cpv in data["cpv_codes"]:
+                if "value" in cpv and cpv["value"] is not None:
+                    try:
+                        cpv["value"] = float(cpv["value"])
+                    except (ValueError, TypeError):
+                        cpv["value"] = None
+        
+        # Handle dates - ensure they're strings in ISO format
+        date_fields = ["publication_date", "contract_date", "closing_date"]
+        for field in date_fields:
+            if field in data and data[field] and isinstance(data[field], date):
+                data[field] = data[field].isoformat()
+        
+        # Handle extracted_at - ensure it's ISO format string
+        if "extracted_at" in data and data["extracted_at"]:
+            if isinstance(data["extracted_at"], datetime):
+                data["extracted_at"] = data["extracted_at"].isoformat()
+        
+        # Handle extra_metadata - convert dict to JSON string if not empty
+        if "extra_metadata" in data:
+            if data["extra_metadata"]:
+                try:
+                    # If it has content, convert to JSON string
+                    data["extra_metadata"] = json.dumps(data["extra_metadata"])
+                except (TypeError, ValueError):
+                    # If it can't be serialized, remove it
+                    del data["extra_metadata"]
+            else:
+                # If it's an empty dict, remove it completely
+                # PyArrow can't handle struct with no child fields
+                del data["extra_metadata"]
+        
         return data
