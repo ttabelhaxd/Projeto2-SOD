@@ -1,0 +1,35 @@
+{
+  "roles": {
+    "admin": {
+      "description": "Full access to all datasets",
+      "permissions": ["SELECT", "INSERT", "UPDATE", "DELETE", "ALTER", "DROP"]
+    },
+    "analyst": {
+      "description": "Read access to silver and gold layers, write to bronze",
+      "permissions": ["SELECT", "INSERT"]
+    },
+    "viewer": {
+      "description": "Read-only access to gold layer",
+      "permissions": ["SELECT"]
+    }
+  },
+  "policies": [
+    {
+      "role": "admin",
+      "datasets": ["bronze_space", "silver_space", "gold_space"],
+      "enabled": true
+    },
+    {
+      "role": "analyst",
+      "datasets": ["silver_space", "gold_space"],
+      "read_only": false,
+      "enabled": true
+    },
+    {
+      "role": "viewer",
+      "datasets": ["gold_space"],
+      "read_only": true,
+      "enabled": true
+    }
+  ]
+}

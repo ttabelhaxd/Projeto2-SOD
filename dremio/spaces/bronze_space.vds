@@ -1,0 +1,9 @@
+-- Virtual Dataset for Bronze Layer
+SELECT
+  path AS file_path,
+  _type AS file_type,
+  size,
+  mtime
+FROM local_fs."bronze"
+WHERE _type IN ('parquet', 'csv', 'json', 'html', 'pdf')
+ORDER BY mtime DESC

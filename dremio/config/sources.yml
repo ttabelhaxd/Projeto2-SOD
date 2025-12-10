@@ -1,0 +1,19 @@
+# Dremio Data Source Configuration for E-Procurement
+version: 1.0
+sources:
+  - name: "local_fs"
+    type: "NAS"
+    config:
+      path: "/data"
+      enable_impersonation: false
+      allow_create_drop: false
+    metadata_policy:
+      auth_ttl_ms: 3600000
+      names_refresh_ms: 3600000
+      dataset_refresh_ms: 3600000
+      dataset_expire_after_ms: 86400000
+    acceleration:
+      refresh_period: 3600000
+      grace_period: 300000
+      never_expire: false
+      never_refresh: false

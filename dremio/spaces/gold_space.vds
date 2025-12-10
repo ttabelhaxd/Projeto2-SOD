@@ -1,0 +1,18 @@
+-- Virtual Dataset for Gold Layer
+SELECT
+  source,
+  source_id,
+  contract_object,
+  procedure_type,
+  contracting_authority,
+  contractor,
+  cpv_code,
+  cpv_description,
+  contract_price,
+  currency,
+  publication_date,
+  closing_date,
+  execution_location,
+  state,
+  source_url
+FROM local_fs."gold/opportunity_catalog/opportunities.parquet"

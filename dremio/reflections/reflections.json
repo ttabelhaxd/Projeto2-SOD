@@ -1,0 +1,34 @@
+{
+  "reflections": [
+    {
+      "name": "bronze_files_reflection",
+      "dataset": "bronze_space",
+      "type": "RAW",
+      "enabled": true,
+      "partition_distribution_strategy": "CONSOLIDATED"
+    },
+    {
+      "name": "silver_tenders_aggregation",
+      "dataset": "silver_space",
+      "type": "AGGREGATION",
+      "enabled": true,
+      "dimensions": [
+        "source",
+        "procedure_type",
+        "contracting_authority"
+      ],
+      "measures": [
+        {"name": "count", "expression": "COUNT(*)"},
+        {"name": "total_value", "expression": "SUM(contract_price)"},
+        {"name": "avg_value", "expression": "AVG(contract_price)"}
+      ]
+    },
+    {
+      "name": "gold_catalog_reflection",
+      "dataset": "gold_space",
+      "type": "RAW",
+      "enabled": true,
+      "partition_distribution_strategy": "CONSOLIDATED"
+    }
+  ]
+}
