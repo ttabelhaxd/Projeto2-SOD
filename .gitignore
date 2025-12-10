@@ -220,3 +220,5 @@ __marimo__/
 
 # Ignorar os csv
 *.csv
+
+data/
