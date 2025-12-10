@@ -6,6 +6,7 @@ This module defines the Tender schema that unifies data from multiple sources
 
 from datetime import date, datetime
 from decimal import Decimal
+import json
 from typing import Optional, Dict, Any
 
 from pydantic import BaseModel, Field, field_validator, ConfigDict
@@ -85,6 +86,10 @@ class Tender(BaseModel):
     source: TenderSource = Field(..., description="Data source platform")
     source_id: str = Field(..., description="Unique ID in source platform")
 
+    pdf_file_path: Optional[str] = Field(
+        None, description="Caminho do arquivo PDF original (se aplicável)"
+    )
+    
     # ========================================================================
     # Contract Object & Classification
     # ========================================================================

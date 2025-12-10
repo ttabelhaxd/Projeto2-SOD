@@ -28,6 +28,7 @@ from src.parsers import (
     parse_partner_parquet,
     parse_all_partner_files,
     parse_all_html_files,
+    parse_all_pdf_files,
 )
 
 
@@ -117,6 +118,27 @@ def collect_all_tenders() -> list[Tender]:
             print(f"✗ Error loading Partner Team data: {e}")
     else:
         print(f"⊘ Skipping Partner Team data (directory not found: {partner_dir})")
+
+    # Source 5: PDF Documents
+    pdf_dir = project_root / "data/bronze/pdf"
+    if pdf_dir.exists():
+        print("\n" + "=" * 80)
+        print("Source: PDF Documents")
+        print("=" * 80)
+        try:
+            pdf_tenders = parse_all_pdf_files(pdf_dir)
+            all_tenders.extend(pdf_tenders)
+            print(f"✓ Loaded {len(pdf_tenders)} tenders from PDF documents")
+            
+            # Show PDF files
+            pdf_files = list(pdf_dir.rglob("*.pdf"))
+            print(f"  Found {len(pdf_files)} PDF files")
+            
+        except Exception as e:
+            print(f"✗ Error loading PDF data: {e}")
+    else:
+        print(f"⊘ Skipping PDF documents (directory not found: {pdf_dir})")
+        print("  Place PDF files in: data/bronze/pdf/")
 
     return all_tenders
 
