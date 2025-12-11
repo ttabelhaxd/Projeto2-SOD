@@ -1,11 +1,15 @@
-"""Simple company-tender matching system."""
+# company_matcher_final_corrected.py
+"""Simple company-tender matching system - VERSÃO FINAL CORRIGIDA"""
 
 import pandas as pd
 import numpy as np
 from pathlib import Path
 import sys
 
-project_root = Path(__file__).parent.parent.parent.parent
+# SOLUÇÃO: Usar o diretório atual (Path.cwd()) como project_root
+project_root = Path.cwd()
+print(f"📁 Project root (diretório atual): {project_root}")
+
 sys.path.insert(0, str(project_root))
 
 class CompanyMatcher:
@@ -17,24 +21,49 @@ class CompanyMatcher:
         
     def load_data(self):
         """Load tenders and company data."""
-        # Carregar catálogo de oportunidades
-        catalog_path = project_root / "data/gold/opportunity_catalog/opportunities.parquet"
-        if catalog_path.exists():
-            self.tenders_df = pd.read_parquet(catalog_path)
-            print(f"Carregados {len(self.tenders_df)} tenders")
-        else:
-            print("Erro: Catálogo de oportunidades não encontrado")
+        try:
+            # CAMINHOS RELATIVOS AO DIRETÓRIO ATUAL
+            catalog_path = project_root / "data/gold/opportunity_catalog/opportunities.parquet"
+            print(f"📂 Carregando catálogo: {catalog_path}")
+            print(f"   Arquivo existe: {catalog_path.exists()}")
+            
+            if catalog_path.exists():
+                self.tenders_df = pd.read_parquet(catalog_path)
+                print(f"✅ Carregados {len(self.tenders_df)} tenders")
+                print(f"   Colunas: {self.tenders_df.columns.tolist()}")
+                
+                if len(self.tenders_df) == 0:
+                    print("⚠️  AVISO: Catálogo carregado mas vazio!")
+                    return False
+            else:
+                print(f"❌ Erro: Catálogo não encontrado")
+                print(f"   Diretório atual: {Path.cwd()}")
+                print(f"   Conteúdo de data/gold/opportunity_catalog/:")
+                catalog_dir = catalog_path.parent
+                if catalog_dir.exists():
+                    for f in catalog_dir.iterdir():
+                        print(f"     - {f.name}")
+                return False
+            
+            # CAMINHO RELATIVO PARA EMPRESAS
+            companies_path = project_root / "data/companies/companies.csv"
+            print(f"\n📂 Carregando empresas: {companies_path}")
+            print(f"   Arquivo existe: {companies_path.exists()}")
+            
+            if companies_path.exists():
+                self.companies_df = pd.read_csv(companies_path)
+                print(f"✅ Carregadas {len(self.companies_df)} empresas")
+            else:
+                print("⚠️  Criando dados de exemplo de empresas...")
+                self._create_sample_companies()
+            
+            return True
+            
+        except Exception as e:
+            print(f"❌ Erro em load_data(): {e}")
+            import traceback
+            traceback.print_exc()
             return False
-        
-        # Carregar dados de empresas (exemplo)
-        companies_path = project_root / "data/companies/companies.csv"
-        if companies_path.exists():
-            self.companies_df = pd.read_csv(companies_path)
-        else:
-            # Criar dados de exemplo
-            self._create_sample_companies()
-        
-        return True
     
     def _create_sample_companies(self):
         """Create sample company data."""
@@ -42,28 +71,33 @@ class CompanyMatcher:
             {
                 'company_id': 'COMP001',
                 'company_name': 'Construtora Nacional Lda',
-                'cpv_codes': ['45210000-2', '45220000-5', '45230000-8'],
+                'cpv_codes': '45210000-2;45220000-5;45230000-8',
                 'location': 'Lisboa, Portugal',
                 'min_budget': 50000,
                 'max_budget': 5000000,
-                'preferred_procedures': ['Concurso público', 'Concurso Limitado por Prévia Qualificação']
+                'preferred_procedures': 'Concurso público;Concurso Limitado por Prévia Qualificação'
             },
             {
                 'company_id': 'COMP002',
                 'company_name': 'Tecnologia Informática SA',
-                'cpv_codes': ['72000000-5', '48000000-8'],
+                'cpv_codes': '72000000-5;48000000-8',
                 'location': 'Porto, Portugal',
                 'min_budget': 10000,
                 'max_budget': 200000,
-                'preferred_procedures': ['Ajuste Direto Regime Geral', 'Acordo Quadro']
+                'preferred_procedures': 'Ajuste Direto Regime Geral;Acordo Quadro'
             }
         ]
         
         self.companies_df = pd.DataFrame(sample_companies)
         companies_dir = project_root / "data/companies"
-        companies_dir.mkdir(exist_ok=True)
-        self.companies_df.to_csv(companies_dir / "companies.csv", index=False)
-        print("Dados de exemplo de empresas criados")
+        
+        # GARANTIR que o diretório existe (parents=True cria todos os diretórios necessários)
+        print(f"   Criando diretório: {companies_dir}")
+        companies_dir.mkdir(parents=True, exist_ok=True)
+        
+        companies_file = companies_dir / "companies.csv"
+        self.companies_df.to_csv(companies_file, index=False)
+        print(f"✅ Dados de exemplo criados em: {companies_file}")
     
     def match_for_company(self, company_id, max_recommendations=10):
         """Match tenders for a specific company."""
@@ -73,8 +107,12 @@ class CompanyMatcher:
         
         company = self.companies_df[self.companies_df['company_id'] == company_id].iloc[0]
         
+        # Converter strings separadas por ; em listas
+        cpv_list = str(company['cpv_codes']).split(';') if pd.notna(company['cpv_codes']) else []
+        proc_list = str(company['preferred_procedures']).split(';') if pd.notna(company['preferred_procedures']) else []
+        
         # Filtrar por CPV
-        cpv_matches = self._filter_by_cpv(company['cpv_codes'])
+        cpv_matches = self._filter_by_cpv(cpv_list)
         
         # Filtrar por localização
         location_matches = self._filter_by_location(company['location'])
@@ -86,7 +124,7 @@ class CompanyMatcher:
         )
         
         # Filtrar por procedimento
-        procedure_matches = self._filter_by_procedure(company['preferred_procedures'])
+        procedure_matches = self._filter_by_procedure(proc_list)
         
         # Combinar pontuações
         recommendations = self._score_tenders(
@@ -108,8 +146,10 @@ class CompanyMatcher:
         
         for cpv in cpv_codes:
             if isinstance(cpv, str):
-                matches = self.tenders_df['cpv_code'].astype(str).str.contains(cpv, na=False)
-                scores[matches] += 3  # CPV match gets high score
+                cpv_clean = cpv.strip()
+                if cpv_clean:
+                    matches = self.tenders_df['cpv_code'].astype(str).str.contains(cpv_clean, na=False)
+                    scores[matches] += 3  # CPV match gets high score
         
         return scores
     
@@ -142,10 +182,13 @@ class CompanyMatcher:
         scores = pd.Series(0, index=self.tenders_df.index)
         
         for proc in procedures:
-            matches = self.tenders_df['procedure_type'].astype(str).str.contains(
-                str(proc), na=False, case=False
-            )
-            scores[matches] += 1
+            if isinstance(proc, str):
+                proc_clean = proc.strip()
+                if proc_clean:
+                    matches = self.tenders_df['procedure_type'].astype(str).str.contains(
+                        proc_clean, na=False, case=False
+                    )
+                    scores[matches] += 1
         
         return scores
     
@@ -168,41 +211,67 @@ class CompanyMatcher:
 
 def main():
     """Main matching function."""
-    print("Iniciando sistema de matching empresa-tender...")
+    print("=" * 60)
+    print("SISTEMA DE MATCHING EMPRESA-TENDER - VERSÃO FINAL")
+    print("=" * 60)
     
     matcher = CompanyMatcher()
     if matcher.load_data():
+        print("\n✅ Dados carregados com sucesso!")
+        
         # Gerar recomendações para todas as empresas
         all_recommendations = []
         
         for company_id in matcher.companies_df['company_id'].unique():
-            print(f"\nGerando recomendações para empresa {company_id}...")
+            company_name = matcher.companies_df[matcher.companies_df['company_id'] == company_id]['company_name'].iloc[0]
+            print(f"\n🔍 Gerando recomendações para: {company_name} ({company_id})")
+            
             recs = matcher.match_for_company(company_id, max_recommendations=5)
             
             if recs is not None and len(recs) > 0:
                 recs['company_id'] = company_id
+                recs['company_name'] = company_name
                 all_recommendations.append(recs)
                 
-                print(f"  {len(recs)} recomendações geradas")
-                for i, (idx, row) in enumerate(recs.iterrows()):
-                    print(f"  {i+1}. {row['contract_object'][:50]}... (score: {row['match_score']})")
+                print(f"   ✅ {len(recs)} recomendações geradas")
+                
+                # Mostrar top 3 recomendações
+                for i, (idx, row) in enumerate(recs.head(3).iterrows()):
+                    title = str(row.get('contract_object', 'Sem título'))[:40]
+                    score = row.get('match_score', 0)
+                    price = row.get('contract_price', 'N/A')
+                    cpv = row.get('cpv_code', 'N/A')
+                    print(f"   {i+1}. {title}...")
+                    print(f"      Score: {score}, Preço: {price}, CPV: {cpv}")
+            else:
+                print(f"   ⚠️  Nenhuma recomendação encontrada")
         
         # Salvar todas as recomendações
         if all_recommendations:
             final_recs = pd.concat(all_recommendations, ignore_index=True)
             
             output_dir = project_root / "data/gold/company_recommendations"
+            print(f"\n💾 Salvando recomendações em: {output_dir}")
             output_dir.mkdir(parents=True, exist_ok=True)
             
             output_path = output_dir / "recommendations.parquet"
             final_recs.to_parquet(output_path, index=False)
             
-            print(f"\n✅ Recomendações salvas: {output_path}")
-            print(f"   Total: {len(final_recs)} recomendações para {len(matcher.companies_df)} empresas")
+            print(f"✅ Recomendações salvas: {output_path}")
+            print(f"   Total: {len(final_recs)} recomendações")
+            
+            # Resumo por empresa
+            print(f"\n📊 Resumo final por empresa:")
+            for company_id in matcher.companies_df['company_id'].unique():
+                company_name = matcher.companies_df[matcher.companies_df['company_id'] == company_id]['company_name'].iloc[0]
+                company_recs = final_recs[final_recs['company_id'] == company_id]
+                print(f"   • {company_name}: {len(company_recs)} recomendações")
         else:
             print("\n⚠️  Nenhuma recomendação gerada")
     
-    print("\n✅ Sistema de matching concluído")
+    print("\n" + "=" * 60)
+    print("✅ SISTEMA DE MATCHING CONCLUÍDO")
+    print("=" * 60)
 
 if __name__ == "__main__":
     main()
