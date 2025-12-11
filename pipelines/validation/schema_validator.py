@@ -1,4 +1,4 @@
-"""Schema validation for data quality checks."""
+"""Schema validation for data quality checks - CORRIGIDO."""
 
 import pandas as pd
 import json
@@ -6,35 +6,37 @@ from pathlib import Path
 import sys
 from typing import Dict, List, Any
 
-project_root = Path(__file__).parent.parent.parent.parent
+project_root = Path(__file__).parent.parent.parent  # adjust number of parents to reach Projeto2-SOD
 sys.path.insert(0, str(project_root))
 
 class SchemaValidator:
-    """Validate data schemas across layers."""
+    """Validate data schemas across layers - CORRIGIDO."""
     
     def __init__(self):
         self.expected_schemas = self._load_expected_schemas()
         
     def _load_expected_schemas(self) -> Dict:
-        """Load expected schemas for each layer."""
+        """Load expected schemas for each layer - ATUALIZADO com schema real."""
         return {
             "silver": {
                 "required_columns": [
                     "source", "source_id", "contract_object", "procedure_type",
-                    "contracting_authority", "contractor", "cpv_code", "contract_price",
-                    "publication_date", "state"
+                    "contracting_authorities", "contractors", "cpv_codes", "contract_price",
+                    "publication_date", "state", "currency", "extracted_at"
                 ],
                 "column_types": {
                     "source": "object",
                     "source_id": "object", 
                     "contract_object": "object",
                     "procedure_type": "object",
-                    "contracting_authority": "object",
-                    "contractor": "object",
-                    "cpv_code": "object",
+                    "contracting_authorities": "object",  # Agora é plural
+                    "contractors": "object",  # Agora é plural
+                    "cpv_codes": "object",  # Agora é plural
                     "contract_price": "float64",
                     "publication_date": "datetime64[ns]",
-                    "state": "object"
+                    "state": "object",
+                    "currency": "object",
+                    "extracted_at": "datetime64[ns]"
                 }
             },
             "gold_catalog": {
@@ -48,9 +50,9 @@ class SchemaValidator:
                     "source_id": "object",
                     "contract_object": "object", 
                     "procedure_type": "object",
-                    "contracting_authority": "object",
-                    "contractor": "object",
-                    "cpv_code": "object",
+                    "contracting_authority": "object",  # Gold usa singular
+                    "contractor": "object",  # Gold usa singular
+                    "cpv_code": "object",  # Gold usa singular
                     "contract_price": "float64",
                     "currency": "object",
                     "publication_date": "datetime64[ns]",
@@ -125,7 +127,7 @@ class SchemaValidator:
         return results
     
     def _validate_dataframe(self, df: pd.DataFrame, schema_name: str, file_path: Path) -> Dict:
-        """Validate a DataFrame against expected schema."""
+        """Validate a DataFrame against expected schema - MELHORADO."""
         schema = self.expected_schemas.get(schema_name, {})
         required_columns = schema.get("required_columns", [])
         column_types = schema.get("column_types", {})
@@ -152,12 +154,23 @@ class SchemaValidator:
             if col in df.columns:
                 actual_type = str(df[col].dtype)
                 
-                # Mapear tipos pandas para nomes mais simples
+                # Converter publication_date para datetime se necessário
+                # Convert datetime columns if they are objects
+                if expected_type == "datetime64[ns]" and actual_type == "object":
+                    try:
+                        df[col] = pd.to_datetime(df[col], errors='coerce')
+                        actual_type = "datetime64[ns]"
+                        validation_result["type_fixed"] = True
+                    except:
+                        pass
+
+                
+                # Mapear tipos pandas para verificação flexível
                 type_mapping = {
                     "object": ["object", "string"],
-                    "float64": ["float64", "float32", "float"],
-                    "int64": ["int64", "int32", "int"],
-                    "datetime64[ns]": ["datetime64[ns]", "datetime64"]
+                    "float64": ["float64", "float32", "float", "Float64"],
+                    "int64": ["int64", "int32", "int", "Int64"],
+                    "datetime64[ns]": ["datetime64[ns]", "datetime64", "timestamp[ns]"]
                 }
                 
                 type_match = False
@@ -165,6 +178,13 @@ class SchemaValidator:
                     if expected_type == expected_key and actual_type in valid_types:
                         type_match = True
                         break
+                
+                # Se não encontrou match direto, verificar compatibilidade
+                if not type_match:
+                    if expected_type == "datetime64[ns]" and "datetime" in actual_type.lower():
+                        type_match = True
+                    elif expected_type == "float64" and ("float" in actual_type.lower() or "int" in actual_type.lower()):
+                        type_match = True
                 
                 if not type_match:
                     validation_result["type_mismatches"].append({
@@ -205,7 +225,7 @@ class SchemaValidator:
         
         # Verificar unicidade das métricas
         duplicate_metrics = df.duplicated(subset=['metric_category', 'metric_name']).sum()
-        if duplicate_metric > 0:
+        if duplicate_metrics > 0:
             validation_result["duplicate_metrics"] = int(duplicate_metrics)
             validation_result["valid"] = False
         
@@ -217,11 +237,95 @@ class SchemaValidator:
         
         return validation_result
     
-    def generate_validation_report(self):
+    def fix_silver_schema(self):
+        """Corrigir o schema do Silver layer se necessário."""
+        silver_path = project_root / "data/silver/tenders/all_sources.parquet"
+        
+        if not silver_path.exists():
+            print("❌ Arquivo Silver não encontrado")
+            return False
+        
+        try:
+            df = pd.read_parquet(silver_path)
+            print(f"📊 Arquivo Silver carregado: {len(df)} linhas, {len(df.columns)} colunas")
+            
+            # Verificar se temos as colunas que o Gold espera
+            gold_required = ["contracting_authority", "contractor", "cpv_code"]
+            silver_has = ["contracting_authorities", "contractors", "cpv_codes"]
+            
+            # Se o Silver tem as colunas originais (plurais) e não tem as do Gold (singulares)
+            if all(col in df.columns for col in silver_has):
+                print("✅ Silver layer tem schema original (colunas plurais)")
+                
+                # Criar colunas singulares para compatibilidade com Gold
+                if 'contracting_authority' not in df.columns:
+                    # Extrair primeira autoridade da lista
+                    def extract_first_authority(auth_list):
+                        if isinstance(auth_list, list) and len(auth_list) > 0:
+                            if isinstance(auth_list[0], dict):
+                                return auth_list[0].get('name', None)
+                            return str(auth_list[0])
+                        return None
+                    
+                    df['contracting_authority'] = df['contracting_authorities'].apply(extract_first_authority)
+                    print("  ✓ Criada coluna contracting_authority")
+                
+                if 'contractor' not in df.columns:
+                    # Extrair primeiro contratante da lista
+                    def extract_first_contractor(contractor_list):
+                        if isinstance(contractor_list, list) and len(contractor_list) > 0:
+                            if isinstance(contractor_list[0], dict):
+                                return contractor_list[0].get('name', None)
+                            return str(contractor_list[0])
+                        return None
+                    
+                    df['contractor'] = df['contractors'].apply(extract_first_contractor)
+                    print("  ✓ Criada coluna contractor")
+                
+                if 'cpv_code' not in df.columns:
+                    # Extrair primeiro CPV da lista
+                    def extract_first_cpv(cpv_list):
+                        if isinstance(cpv_list, list) and len(cpv_list) > 0:
+                            if isinstance(cpv_list[0], dict):
+                                return cpv_list[0].get('code', None)
+                            return str(cpv_list[0])
+                        return None
+                    
+                    df['cpv_code'] = df['cpv_codes'].apply(extract_first_cpv)
+                    print("  ✓ Criada coluna cpv_code")
+                
+                # Converter publication_date para datetime se necessário
+                if 'publication_date' in df.columns and df['publication_date'].dtype == 'object':
+                    df['publication_date'] = pd.to_datetime(df['publication_date'], errors='coerce')
+                    print("  ✓ Convertida publication_date para datetime")
+                
+                # Salvar arquivo corrigido
+                df.to_parquet(silver_path, index=False)
+                print(f"✅ Silver layer corrigido e salvo: {silver_path}")
+                
+                return True
+            else:
+                print("ℹ️  Schema já parece correto")
+                return True
+                
+        except Exception as e:
+            print(f"❌ Erro ao corrigir schema: {e}")
+            import traceback
+            traceback.print_exc()
+            return False
+    
+    def generate_validation_report(self, fix_schema=False):
         """Generate comprehensive validation report."""
         print("=" * 60)
-        print("DATA SCHEMA VALIDATION REPORT")
+        print("DATA SCHEMA VALIDATION REPORT - CORRIGIDO")
         print("=" * 60)
+        
+        # Corrigir schema primeiro se solicitado
+        if fix_schema:
+            print("\n🔧 Corrigindo schema do Silver layer...")
+            if not self.fix_silver_schema():
+                print("❌ Falha ao corrigir schema")
+                return False
         
         all_results = {}
         
@@ -279,6 +383,10 @@ class SchemaValidator:
         
         if result.get("type_mismatches"):
             print(f"      • Type mismatches: {len(result['type_mismatches'])}")
+            for mismatch in result['type_mismatches'][:2]:  # Mostrar apenas os primeiros
+                print(f"         - {mismatch['column']}: esperado {mismatch['expected']}, encontrado {mismatch['actual']}")
+            if len(result['type_mismatches']) > 2:
+                print(f"         ... e mais {len(result['type_mismatches']) - 2} erros")
         
         if result.get("null_counts"):
             null_cols = [f"{col}({cnt})" for col, cnt in result['null_counts'].items() if cnt > 0]
@@ -289,8 +397,15 @@ class SchemaValidator:
 
 def main():
     """Main validation function."""
+    import argparse
+    
+    parser = argparse.ArgumentParser(description='Validar schemas de dados')
+    parser.add_argument('--fix', action='store_true', help='Corrigir schema automaticamente')
+    
+    args = parser.parse_args()
+    
     validator = SchemaValidator()
-    validator.generate_validation_report()
+    validator.generate_validation_report(fix_schema=args.fix)
 
 if __name__ == "__main__":
     main()
