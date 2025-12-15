@@ -4,9 +4,20 @@ echo "========================================="
 echo "E-PROCUREMENT PIPELINE - EXECUÇÃO COMPLETA"
 echo "========================================="
 
+# Parse command-line arguments for custom limits
+TED_LIMIT=${1:-100}      # Default: 100 notices
+BASE_PAGES=${2:-10}      # Default: 10 pages
+QUERY=${3:-construction} # Default: construction
+
 echo ""
+echo "⚙️  Configuração:"
+echo "   • TED API limit: $TED_LIMIT notices"
+echo "   • BASE pages: $BASE_PAGES pages (≈$((BASE_PAGES * 25)) items)"
+echo "   • Query: '$QUERY'"
+echo ""
+
 echo "🔧 1. Ingestão de dados..."
-uv run python pipelines/ingestion/ingest_all_sources.py
+uv run python pipelines/ingestion/ingest_all_sources.py --ted-limit "$TED_LIMIT" --base-pages "$BASE_PAGES" --query "$QUERY"
 
 echo ""
 echo "📈 2. Processar os dados..."

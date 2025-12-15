@@ -21,6 +21,10 @@ projeto2-sod/
 └── docs/                # Documentation
 ```
 
+## UV
+This project uses for environment and dependency management.
+You should install [UV](https://docs.astral.sh/uv/getting-started/installation/) first.
+
 ## Quick Start
 
 ### 1. Install dependencies
@@ -64,14 +68,11 @@ Features:
 - Charts: procedure types, contracting authorities, monthly trends, price distribution
 - Top CPV codes and recent high-value tenders
 
-**Option B: Command Line**
+**Option B: Run Pipeline**
 
 ```bash
-# View Silver data
-uv run python examples/read_silver_parquet.py
-
-# View Gold metrics
-uv run python examples/read_gold_metrics.py
+chmod +x run_pipeline.sh
+./run_pipeline.sh
 ```
 
 ## Data Model

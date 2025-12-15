@@ -15,6 +15,7 @@ from datetime import datetime, timedelta
 import json
 import time
 import re
+import argparse
 from typing import Dict, List, Optional, Any
 import requests
 from bs4 import BeautifulSoup
@@ -56,75 +57,134 @@ class EProcurementIngestion:
         
         self.logger.info("EProcurementIngestion initialized")
     
-    def ingest_ted_api_simple(self, query_term: str = "construction", max_notices: int = 10) -> Optional[Dict]:
-        """Simple TED API ingestion using WORKING format with correct field names.
-        
+    def ingest_ted_api_simple(self, query_term: str = "construction", max_notices: int = 100) -> Optional[Dict]:
+        """TED API ingestion with pagination support for fetching more than 100 notices.
+
         Args:
             query_term: Search term (e.g., "construction")
-            max_notices: Maximum number of notices to retrieve
-            
+            max_notices: Maximum number of notices to retrieve (can exceed 100 via pagination)
+
         Returns:
             Dict containing retrieved notices, or None if failed
         """
-        self.logger.info(f"Starting simple TED API ingestion for: '{query_term}'")
+        self.logger.info(f"Starting TED API ingestion for: '{query_term}' (max: {max_notices})")
         print(f"\n📥 Ingesting from EU TED API with query: '{query_term}'...")
-        
+
         platform_dir = self.bronze_api / "platform_ted"
         platform_dir.mkdir(parents=True, exist_ok=True)
-        
+
         try:
             url = "https://api.ted.europa.eu/v3/notices/search"
-            
-            # Using basic fields that we know work
-            payload = {
-                "query": f"(FT ~ ({query_term}))",
-                "fields": ["ND", "notice-title", "PD", "buyer-name", "contract-url"],
-                "page": 1,
-                "limit": min(max_notices, 10)
-            }
-            
-            print(f"   🔍 Query: {json.dumps(payload, indent=2)}")
-            
-            response = requests.post(
-                url,
-                json=payload,
-                headers={'Content-Type': 'application/json'},
-                timeout=60
-            )
-            
-            print(f"   🔧 Response status: {response.status_code}")
-            
-            if response.status_code == 200:
-                data = response.json()
-                
-                total_notices = data.get('totalNoticeCount', 0)
-                notices = data.get('notices', [])
-                
-                print(f"   ✅ Success: Found {total_notices} results, retrieved {len(notices)}")
-                
+
+            all_notices = []
+            total_notices_count = 0
+            page = 1
+            page_size = 100  # API max per request
+
+            while len(all_notices) < max_notices:
+                # Calculate how many to fetch in this request
+                remaining = max_notices - len(all_notices)
+                current_limit = min(remaining, page_size)
+
+                # TED API v3 requires 'fields' parameter (cannot be empty)
+                # Based on API documentation, use these validated field names
+                payload = {
+                    "query": f"(FT ~ ({query_term}))",
+                    
+                    "fields": [
+                        "ND",                  # Notice number
+                        "notice-title",        # Title
+                        "PD",                  # Publication date
+                        "buyer-name",          # Contracting authority
+                        "buyer-country",       # Buyer country
+                        "CY",                  # Country
+                        "classification-cpv",  # CPV codes
+                        "DT",                  # Deadline date
+                        "contract-url"         # Contract URL
+                    ],
+                    "page": page,
+                    "scope": "ACTIVE",         # Only active tenders
+                    "limit": current_limit
+                }
+
+                if page == 1:
+                    print(f"   🔍 Query: {json.dumps(payload, indent=2)}")
+                else:
+                    print(f"   📄 Fetching page {page} ({len(all_notices)}/{max_notices} notices so far)...")
+
+                response = requests.post(
+                    url,
+                    json=payload,
+                    headers={'Content-Type': 'application/json'},
+                    timeout=60
+                )
+
+                print(f"   🔧 Response status: {response.status_code}")
+
+                if response.status_code == 200:
+                    data = response.json()
+
+                    total_notices_count = data.get('totalNoticeCount', 0)
+                    notices = data.get('notices', [])
+
+                    if not notices:
+                        print(f"   ℹ️  No more notices available")
+                        break
+
+                    all_notices.extend(notices)
+                    print(f"   ✅ Retrieved {len(notices)} notices (total: {len(all_notices)}/{min(max_notices, total_notices_count)})")
+
+                    # Check if we've reached the end of available results
+                    if len(all_notices) >= total_notices_count:
+                        print(f"   ℹ️  Reached end of available results ({total_notices_count} total)")
+                        break
+
+                    # If we got fewer results than requested, we've reached the end
+                    if len(notices) < current_limit:
+                        print(f"   ℹ️  Received partial page, no more results available")
+                        break
+
+                    page += 1
+
+                    # Respectful delay between requests
+                    if len(all_notices) < max_notices:
+                        time.sleep(1)
+
+                else:
+                    error_msg = response.text[:500] if response.text else "No error message"
+                    print(f"   ❌ API error {response.status_code}: {error_msg}")
+                    if page == 1:
+                        return None
+                    else:
+                        print(f"   ⚠️  Stopping pagination, using {len(all_notices)} notices retrieved so far")
+                        break
+
+            if all_notices:
                 timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
                 json_file = platform_dir / f"ted_notices_{timestamp}.json"
-                
+
                 # Save with metadata
                 enhanced_data = {
                     "metadata": {
                         "query": query_term,
-                        "total_notices": total_notices,
-                        "retrieved": len(notices),
+                        "total_available": total_notices_count,
+                        "retrieved": len(all_notices),
+                        "pages_fetched": page,
                         "ingestion_date": datetime.now().isoformat(),
                         "api_url": url
                     },
-                    "notices": notices
+                    "notices": all_notices
                 }
-                
+
                 with open(json_file, 'w', encoding='utf-8') as f:
                     json.dump(enhanced_data, f, indent=2, ensure_ascii=False)
-                
+
                 print(f"   💾 Saved to: {json_file.name}")
-                
-                if notices:
+                print(f"   📊 Summary: {len(all_notices)} notices from {page} page(s)")
+
+                if all_notices:
                     print(f"\n   📄 Sample notices:")
-                    for i, notice in enumerate(notices[:3]):
+                    for i, notice in enumerate(all_notices[:3]):
                         title_dict = notice.get('notice-title', {})
                         if isinstance(title_dict, dict):
                             title = title_dict.get('eng', '')
@@ -132,7 +192,7 @@ class EProcurementIngestion:
                                 title = list(title_dict.values())[0]
                         else:
                             title = str(title_dict)
-                        
+
                         date = notice.get('PD', 'N/A')
                         buyer = notice.get('buyer-name', 'N/A')
                         if isinstance(buyer, str) and len(buyer) > 30:
@@ -140,25 +200,22 @@ class EProcurementIngestion:
                         notice_id = notice.get('ND', 'N/A')
                         print(f"   {i+1}. {title[:50]}...")
                         print(f"      Date: {date}, Buyer: {buyer}, ID: {notice_id}")
-                
-                if total_notices > len(notices):
-                    print(f"   📖 Note: There are {total_notices} total results")
-                
+
                 # Also save as CSV for easy viewing
-                self._save_ted_to_csv(notices, platform_dir, timestamp)
-                
+                self._save_ted_to_csv(all_notices, platform_dir, timestamp)
+
                 return enhanced_data
-                
             else:
-                error_msg = response.text[:500] if response.text else "No error message"
-                print(f"   ❌ API error {response.status_code}: {error_msg}")
+                print(f"   ⚠️  No notices retrieved")
                 return None
-                
+
         except requests.exceptions.Timeout:
             print(f"   ⚠️  Request timeout. API might be slow.")
         except Exception as e:
             print(f"   ⚠️  TED API error: {e}")
-        
+            import traceback
+            traceback.print_exc()
+
         return None
     
     def _save_ted_to_csv(self, notices: List[Dict], platform_dir: Path, timestamp: str):
@@ -208,31 +265,33 @@ class EProcurementIngestion:
             self.logger.error(f"Error saving TED CSV: {e}")
             print(f"   ⚠️  Error saving CSV: {e}")
     
-    def scrape_base_ajax(self, max_pages: int = 2):
+    def scrape_base_ajax(self, max_pages: int = 10, search_type: str = 'contratos'):
         """Scrape BASE.GOV.PT by making the same AJAX request as the website.
-        
+
         Args:
             max_pages: Maximum number of search pages to scrape
+            search_type: 'contratos' (awarded contracts) or 'consultas' (open tenders)
         """
-        self.logger.info(f"Starting BASE.GOV.PT AJAX scraping (max_pages={max_pages})")
-        print(f"\n🌐 Scraping BASE.GOV.PT via AJAX...")
-        
-        platform_dir = self.bronze_html / "platform_base"
+        type_label = "Contratos (Awarded)" if search_type == 'contratos' else "Consultas (Open Tenders)"
+        self.logger.info(f"Starting BASE.GOV.PT AJAX scraping - {type_label} (max_pages={max_pages})")
+        print(f"\n🌐 Scraping BASE.GOV.PT {type_label} via AJAX...")
+
+        platform_dir = self.bronze_html / f"platform_base_{search_type}"
         platform_dir.mkdir(parents=True, exist_ok=True)
-        
+
         # The actual AJAX endpoint used by BASE.GOV.PT
         ajax_url = "https://www.base.gov.pt/Base4/pt/resultados/"
-        
+
         all_extracted_data = []
-        
+
         for page in range(max_pages):
-            self.logger.info(f"Scraping BASE page {page+1}")
-            print(f"   📄 AJAX page {page+1}...")
-            
+            self.logger.info(f"Scraping BASE {search_type} page {page+1}")
+            print(f"   📄 AJAX page {page+1} ({type_label})...")
+
             try:
                 # Parameters from the JavaScript AJAX call (found in HTML)
                 data = {
-                    'type': 'search_contratos',
+                    'type': f'search_{search_type}',  # search_contratos OR search_consultas
                     'version': '142.0',
                     'query': 'tipo=0&tipocontrato=0&pais=0&distrito=0&concelho=0',
                     'sort': '-publicationDate',  # Most recent first
@@ -254,15 +313,20 @@ class EProcurementIngestion:
                 
                 if response.status_code == 200:
                     timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-                    
+
                     # Save raw response
-                    json_file = platform_dir / f"base_ajax_page{page+1}_{timestamp}.json"
+                    json_file = platform_dir / f"base_{search_type}_page{page+1}_{timestamp}.json"
                     
                     # Try to parse as JSON
                     try:
                         # The response might be JavaScript code, not pure JSON
-                        response_text = response.text
-                        
+                        response_text = response.text.strip()
+
+                        # Check if response is empty
+                        if not response_text:
+                            print(f"      ℹ️  Empty response - no more {search_type} available")
+                            break
+
                         # Try to extract JSON from JavaScript response
                         if response_text.startswith('{'):
                             # It's already JSON
@@ -291,10 +355,10 @@ class EProcurementIngestion:
                         
                         # Save extracted data
                         if extracted_data:
-                            csv_file = platform_dir / f"base_extracted_page{page+1}_{timestamp}.csv"
+                            csv_file = platform_dir / f"base_{search_type}_extracted_page{page+1}_{timestamp}.csv"
                             df = pd.DataFrame(extracted_data)
                             df.to_csv(csv_file, index=False, encoding='utf-8')
-                            
+
                             all_extracted_data.extend(extracted_data)
                             
                             self.logger.info(f"Extracted {len(extracted_data)} items from BASE page {page+1}")
@@ -317,7 +381,7 @@ class EProcurementIngestion:
                     except json.JSONDecodeError as e:
                         print(f"      ❌ JSON decode error: {e}")
                         # Save raw response for debugging
-                        debug_file = platform_dir / f"debug_ajax_page{page+1}_{timestamp}.txt"
+                        debug_file = platform_dir / f"debug_{search_type}_page{page+1}_{timestamp}.txt"
                         with open(debug_file, 'w', encoding='utf-8') as f:
                             f.write(response.text[:2000])
                         print(f"      🔧 Saved debug file: {debug_file.name}")
@@ -348,13 +412,13 @@ class EProcurementIngestion:
         # Save all extracted data
         if all_extracted_data:
             timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-            all_csv_file = platform_dir / f"base_all_tenders_{timestamp}.csv"
+            all_csv_file = platform_dir / f"base_all_{search_type}_{timestamp}.csv"
             df_all = pd.DataFrame(all_extracted_data)
             df_all.to_csv(all_csv_file, index=False, encoding='utf-8')
-            
-            print(f"\n   📊 Total extracted: {len(all_extracted_data)} tenders")
+
+            print(f"\n   📊 Total extracted: {len(all_extracted_data)} {type_label}")
             print(f"   💾 All data saved to: {all_csv_file.name}")
-        
+
         return len(all_extracted_data) > 0
     
     def _clean_json_string(self, json_str: str) -> str:
@@ -477,9 +541,18 @@ class EProcurementIngestion:
         except Exception as e:
             print(f"      ⚠️  Session setup failed: {e}")
     
-    def scrape_base_html(self, max_pages: int = 2):
-        """Main method to scrape BASE.GOV.PT - uses AJAX method."""
-        return self.scrape_base_ajax(max_pages)
+    def scrape_base_html(self, max_pages: int = 10):
+        """Main method to scrape BASE.GOV.PT - scrapes both contratos and consultas."""
+        print(f"\n📋 BASE.GOV.PT Comprehensive Scraping")
+        print(f"   Will scrape BOTH Contratos (awarded) AND Consultas (open tenders)")
+
+        # Scrape awarded contracts (contratos)
+        success_contratos = self.scrape_base_ajax(max_pages, search_type='contratos')
+
+        # Scrape open tenders (consultas) - these have deadlines!
+        success_consultas = self.scrape_base_ajax(max_pages, search_type='consultas')
+
+        return success_contratos or success_consultas
     
     def setup_partner_data_integration(self):
         """Setup partner data integration with REAL data from TED API."""
@@ -548,7 +621,7 @@ Examples:
                 if notices:
                     partner_records = []
                     
-                    for i, notice in enumerate(notices[:5]):  
+                    for i, notice in enumerate(notices):  
                         title_data = notice.get('notice-title', {})
                         if isinstance(title_data, dict):
                             title = title_data.get('eng', '')
@@ -805,10 +878,58 @@ Examples:
 
 def main():
     """Main ingestion orchestration."""
+    # Parse command-line arguments
+    parser = argparse.ArgumentParser(
+        description='E-Procurement Data Ingestion Pipeline',
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+Examples:
+  # Use default limits (TED: 100, BASE: 10 pages)
+  uv run python pipelines/ingestion/ingest_all_sources.py
+
+  # Custom TED limit
+  uv run python pipelines/ingestion/ingest_all_sources.py --ted-limit 500
+
+  # Custom BASE pages
+  uv run python pipelines/ingestion/ingest_all_sources.py --base-pages 20
+
+  # Custom both
+  uv run python pipelines/ingestion/ingest_all_sources.py --ted-limit 200 --base-pages 15
+
+  # No limits (fetch all available)
+  uv run python pipelines/ingestion/ingest_all_sources.py --ted-limit 1000 --base-pages 50
+        """
+    )
+    parser.add_argument(
+        '--ted-limit',
+        type=int,
+        default=100,
+        help='Maximum number of TED API notices to retrieve (default: 100, API max: 100 per request)'
+    )
+    parser.add_argument(
+        '--base-pages',
+        type=int,
+        default=10,
+        help='Maximum number of BASE.GOV.PT pages to scrape (default: 10, each page has 25 items)'
+    )
+    parser.add_argument(
+        '--query',
+        type=str,
+        default='construction',
+        help='Search query term for TED API (default: construction)'
+    )
+
+    args = parser.parse_args()
+
     print("=" * 70)
     print("E-PROCUREMENT DATA INGESTION")
     print("=" * 70)
-    
+    print(f"\n⚙️  Configuration:")
+    print(f"   • TED API limit: {args.ted_limit} notices")
+    print(f"   • BASE pages: {args.base_pages} pages (≈{args.base_pages * 25} items)")
+    print(f"   • Search query: '{args.query}'")
+    print()
+
     ingestion = EProcurementIngestion()
     
     print("\n🔌 Testing TED API connection with basic query...")
@@ -858,13 +979,13 @@ def main():
             print("\n📥 1. TED API Ingestion")
             print("   Using basic fields that are confirmed to work...")
             ted_data = ingestion.ingest_ted_api_simple(
-                query_term="construction",
-                max_notices=10
+                query_term=args.query,
+                max_notices=args.ted_limit
             )
-            
+
             print("\n🌐 2. BASE.GOV.PT HTML Scraping (via AJAX)")
             print("   Making direct AJAX requests like the website does...")
-            base_success = ingestion.scrape_base_html(max_pages=2)
+            base_success = ingestion.scrape_base_html(max_pages=args.base_pages)
             
             if not base_success:
                 print("   ⚠️  BASE.GOV.PT scraping failed. Using TED data only.")
@@ -896,16 +1017,16 @@ def main():
             print(f"❌ TED API test failed: {response.status_code}")
             print(f"   Response: {response.text[:200]}")
             print(f"\n⚠️  Using fallback: Trying BASE.GOV.PT only")
-            
-            ingestion.scrape_base_html(max_pages=3)
+
+            ingestion.scrape_base_html(max_pages=args.base_pages)
             ingestion.setup_partner_data_integration()
             ingestion.generate_ingestion_report()
-            
+
     except Exception as e:
         print(f"❌ TED API connection error: {e}")
         print(f"\n⚠️  Using fallback: BASE.GOV.PT scraping only")
-        
-        ingestion.scrape_base_html(max_pages=3)
+
+        ingestion.scrape_base_html(max_pages=args.base_pages)
         ingestion.setup_partner_data_integration()
         ingestion.generate_ingestion_report()
 

@@ -12,68 +12,54 @@ project_root = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(project_root))
 
 def extract_authority_name_final(authority_value):
-    """Extract authority name from ANY format - FINAL VERSION."""
-    if pd.isna(authority_value):
-        return None
-    
+    """Extract authority name from ANY format - CLEAN VERSION."""
+    # Handle numpy array first (before pd.isna check)
     if isinstance(authority_value, np.ndarray):
         if authority_value.size == 0:
             return None
-        authority_value = str(authority_value[0])
-    
-    if isinstance(authority_value, str) and not authority_value.startswith('{'):
-        return authority_value
-    
-   
-    auth_str = str(authority_value)
-    
-    if auth_str.startswith('{'):
+        authority_value = authority_value[0]  # Get first element (don't convert to string yet)
+
+    # Now safe to check isna
+    if pd.isna(authority_value):
+        return None
+
+    # Handle dict directly (best case)
+    if isinstance(authority_value, dict):
+        # Try 'name' field first
+        if 'name' in authority_value and authority_value['name']:
+            return str(authority_value['name'])
+        # Fallback to first non-None value
+        for key, value in authority_value.items():
+            if value and value not in [None, 'None']:
+                return str(value)
+        return None
+
+    # Handle string
+    if isinstance(authority_value, str):
+        # If it's a plain string (not dict representation), return it
+        if not authority_value.startswith('{'):
+            return authority_value.strip()
+
+        # Try to parse as dict
         try:
-            clean_str = auth_str.strip()
-            
-            json_str = clean_str.replace("'", '"')
-            json_str = re.sub(r'(\s*)(\w+)(\s*):', r'\1"\2"\3:', json_str)
-            json_str = re.sub(r',\s*}', '}', json_str)
-            json_str = re.sub(r',\s*]', ']', json_str)
-            
+            # Simple extraction: look for "name": "value" or 'name': 'value'
+            name_match = re.search(r"['\"]name['\"]\s*:\s*['\"]([^'\"]+)['\"]", authority_value)
+            if name_match:
+                return name_match.group(1)
+
+            # Try JSON parsing as last resort
+            json_str = authority_value.replace("'", '"')
             data = json.loads(json_str)
-            
-            if isinstance(data, dict):
-                language_keys = ['eng', 'en', 'english', 'deu', 'de', 'german', 
-                               'por', 'pt', 'portuguese', 'swe', 'sv', 'swedish',
-                               'fra', 'fr', 'french', 'spa', 'es', 'spanish']
-                
-                for lang in language_keys:
-                    if lang in data and data[lang]:
-                        value = data[lang]
-                        if isinstance(value, list) and len(value) > 0:
-                            return str(value[0])
-                        elif isinstance(value, str):
-                            return value
-                
-                for key, value in data.items():
-                    if value:
-                        if isinstance(value, list) and len(value) > 0:
-                            return str(value[0])
-                        elif isinstance(value, str):
-                            return value
-            
-            return auth_str
-            
-        except json.JSONDecodeError:
-            matches = re.findall(r'[\'\"]([^\'\"]+)[\'\"]\s*:\s*\[\s*[\'\"]([^\'\"]+)[\'\"]', auth_str)
-            if matches:
-                return matches[0][1]
-            
-            match = re.search(r':\s*\[\s*[\'\"]([^\'\"]+)[\'\"]', auth_str)
-            if match:
-                return match.group(1)
-            
-            return auth_str.replace('{', '').replace('}', '').replace("'", '').replace('"', '').strip()
-        except Exception:
-            return auth_str
-    
-    return auth_str
+            if isinstance(data, dict) and 'name' in data:
+                return str(data['name'])
+        except:
+            pass
+
+        # If all else fails, return cleaned string
+        return authority_value.replace('{', '').replace('}', '').replace("'", '').replace('"', '').strip()
+
+    # Fallback: convert to string
+    return str(authority_value)
 
 def is_not_empty_array(value):
     """Check if a value is not an empty array."""
@@ -106,20 +92,27 @@ def extract_cpv_code(cpv_value):
     """Extract CPV code from various formats."""
     if pd.isna(cpv_value) or (isinstance(cpv_value, np.ndarray) and cpv_value.size == 0):
         return None, None
-    
+
     if isinstance(cpv_value, dict):
         code = cpv_value.get('code', '')
         description = cpv_value.get('description', '')
-        return str(code) if code else None, str(description) if description else None
-    
-    cpv_str = str(cpv_value)
-    
+
+        # Only return if we have a real code (not empty, not generic placeholder)
+        if code and str(code).strip() and 'Partner data' not in str(description):
+            return str(code), str(description) if description else None
+        return None, None
+
+    cpv_str = str(cpv_value).strip()
+
+    # Extract valid CPV code (8 digits + optional -digit)
     match = re.search(r'(\d{8}(?:-\d)?)', cpv_str)
     if match:
         code = match.group(1)
-        return code, f"CPV {code}"
-    
-    return cpv_str, f"CPV {cpv_str}"
+        # Only return code, don't invent description
+        return code, None
+
+    # If no valid CPV pattern found, return None instead of inventing
+    return None, None
 
 def main():
     """Generate Gold layer analytics - FINAL FIX."""
@@ -179,8 +172,8 @@ def main():
         pub_date = None
         if 'publication_date' in df.columns and pd.notna(row.get('publication_date')):
             pub_date = pd.to_datetime(row['publication_date'], errors='coerce')
-        elif 'extracted_at' in df.columns and pd.notna(row.get('extracted_at')):
-            pub_date = pd.to_datetime(row['extracted_at'], errors='coerce')
+        # NOTE: Removed fallback to 'extracted_at' - it was causing 30k tenders to have wrong dates
+        # If publication_date is missing, it stays None (better than having wrong data)
         
         closing_date = None
         if 'closing_date' in df.columns and pd.notna(row.get('closing_date')):

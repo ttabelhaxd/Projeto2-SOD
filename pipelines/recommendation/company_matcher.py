@@ -156,14 +156,14 @@ class CompanyMatcher:
     def _filter_by_location(self, location):
         """Filter tenders by location."""
         scores = pd.Series(0, index=self.tenders_df.index)
-        
-        if pd.notna(location):
+
+        if pd.notna(location) and 'execution_location' in self.tenders_df.columns:
             location_lower = str(location).lower()
             matches = self.tenders_df['execution_location'].astype(str).str.lower().str.contains(
                 location_lower, na=False
             )
             scores[matches] += 2
-        
+
         return scores
     
     def _filter_by_budget(self, min_budget, max_budget):

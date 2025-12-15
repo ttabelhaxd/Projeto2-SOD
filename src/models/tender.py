@@ -49,7 +49,7 @@ class CPVCode(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     code: str = Field(..., description="CPV code (e.g., 31523000-8)")
-    description: str = Field(..., description="CPV designation")
+    description: Optional[str] = Field(None, description="CPV designation (optional - not all sources provide it)")
     cpv_type: CPVType = Field(default=CPVType.PRINCIPAL, description="Principal or complementary")
     value: Optional[Decimal] = Field(None, description="Value associated with this CPV", ge=0)
 
